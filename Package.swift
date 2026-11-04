@@ -11,7 +11,11 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-openapi-runtime", from: "1.11.0"),
     ],
     targets: [
-        .target(name: "KIDCore", dependencies: [.product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")]),
+        .target(
+            name: "KIDCore",
+            dependencies: [.product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")],
+            resources: [.copy("PrivacyInfo.xcprivacy")]
+        ),
         .target(name: "KIDCoreUI", dependencies: ["KIDCore"], resources: [.copy("Resources/localization")]),
     ]
 )

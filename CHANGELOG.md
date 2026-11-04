@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Privacy manifest: the SDK ships a `PrivacyInfo.xcprivacy` that declares its use of `UserDefaults` and the data it sends to k-ID (age, session id and jurisdiction), so App Store Connect accepts apps that include it. See Privacy in the README.
+
 ## 1.0.0
 
 First public release.

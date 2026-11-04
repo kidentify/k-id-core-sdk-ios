@@ -30,6 +30,14 @@ The SDK sends the app's bundle id as `Kid-App-Id`, and k-ID refuses calls from a
 - **Live key** (`kgp_live_...`): register the bundle id and its Apple Team ID. The SDK verifies the app with App
   Attest, which works only in App Store and TestFlight builds, so use a test key while developing.
 
+## Privacy
+
+The SDK's privacy manifest declares the data every app using it sends to k-ID: the player's age (Other Data Types), their
+session id (User ID) and their jurisdiction (Coarse Location), all linked to the player, not used for tracking, and for
+app functionality. When a challenge asks for an approver, the SDK also sends that approver's email (the parent for
+consent, or the player for adult age verification), so add Email Address to your App Store privacy label if your setup
+raises challenges.
+
 ## Quick start
 
 ```swift
