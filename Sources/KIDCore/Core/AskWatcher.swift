@@ -3,9 +3,10 @@ import Foundation
 private let minPollIntervalMs = 30000
 private let maxPollBackoffMs = 300_000
 
-/// A grownup ask that was emailed and is waiting on an answer; `error` once it failed or expired.
+/// A grownup ask that was emailed and is waiting on an answer; `fail` once it failed, expired, or passed with asked
+/// permissions still off.
 package struct PendingAsk: Equatable, Sendable {
-    package enum Status: Sendable { case pending, error }
+    package enum Status: Sendable { case pending, fail }
     package var status: Status
     package var challengeId: String
     package var permissions: [PermissionName]
@@ -18,6 +19,12 @@ package func settingsChallengeKindOf(_ type: String?) -> KIDChallengeKind? {
     if type == "CHALLENGE_SESSION_UPGRADE_BY_AGE_ASSURANCE" { return .ageAssurance }
     if type == "CHALLENGE_SESSION_UPGRADE" || type.contains("PARENTAL_CONSENT") { return .parentalConsent }
     return nil
+}
+
+/// A re-read of the session: the session read, or `gone` once k-ID no longer has it. A failed read is nil.
+package enum SessionReread: Sendable {
+    case read(Session)
+    case gone
 }
 
 /// Watches each session's pending grownup ask until it is answered, so a grant reaches the session store whether or
@@ -43,7 +50,7 @@ package final class AskWatcher {
     private var started = false
     private var asks: [String: PendingAsk] = [:]
     private var polling: [String: Polling] = [:]
-    private var rereads: [String: (id: UUID, reread: () async -> Bool)] = [:]
+    private var rereads: [String: (id: UUID, reread: () async -> SessionReread?)] = [:]
     private var listeners: [UUID: () -> Void] = [:]
     private var streams: [String: (challengeId: String, watch: ChallengeWatch)] = [:]
     private var fallbackDelays: [String: Int] = [:]
@@ -106,8 +113,8 @@ package final class AskWatcher {
     }
 
     /// While attached, a granted ask is re-read through `reread`, so a mounted settings screen keeps its own read.
-    /// `reread` returns false when the read failed, to be retried.
-    package func attach(_ sessionId: String, reread: @escaping () async -> Bool) -> UUID {
+    /// A failed re-read is retried; a gone session clears the ask.
+    package func attach(_ sessionId: String, reread: @escaping () async -> SessionReread?) -> UUID {
         let id = UUID()
         rereads[sessionId] = (id, reread)
         return id
@@ -189,29 +196,44 @@ package final class AskWatcher {
         }
     }
 
-    private func reread(_ sessionId: String) async -> Bool {
+    private func reread(_ sessionId: String) async -> SessionReread? {
         if let attached = rereads[sessionId] { return await attached.reread() }
         do {
-            if let session = try await client.sessionGet(sessionId, etag: nil).session { sessions?.publish(session) }
-            return true
+            guard let session = try await client.sessionGet(sessionId, etag: nil).session else { return .gone }
+            sessions?.publish(session)
+            return .read(session)
         } catch {
             log(.error, "could not load the session \(error)")
-            return false
+            return nil
         }
     }
 
     // The grant only counts once the granted session reached the store, so a failed read is retried, not dropped.
+    // A PASS can still leave asked permissions off (the grownup switched them off); those settle as fail.
     private func finishGranted(_ sessionId: String, _ challengeId: String) async {
         polling[sessionId]?.granted = true
-        let read = await reread(sessionId)
+        let reread = await reread(sessionId)
         guard isCurrent(sessionId, challengeId) else { return }
-        if !read {
+        guard let reread else {
             let backoff = min((polling[sessionId]?.backoff ?? interval) * 2, maxPollBackoffMs)
             polling[sessionId]?.backoff = backoff
             schedule(sessionId, backoff)
             return
         }
         polling[sessionId]?.granted = false
+        guard case .read(let session) = reread else {
+            asks[sessionId] = nil
+            emit()
+            return
+        }
+        let enabled = Set(session.permissions.filter(\.enabled).map(\.permissionName))
+        let stillOff = (asks[sessionId]?.permissions ?? []).filter { !enabled.contains($0) }
+        if !stillOff.isEmpty {
+            asks[sessionId]?.status = .fail
+            asks[sessionId]?.permissions = stillOff
+            emit()
+            return
+        }
         asks[sessionId] = nil
         emit()
     }
@@ -247,7 +269,7 @@ package final class AskWatcher {
             return false
         }
         if status.status == "FAIL" || status.expiresAt.map({ now() > $0 }) == true {
-            asks[sessionId]?.status = .error
+            asks[sessionId]?.status = .fail
             emit()
             return false
         }

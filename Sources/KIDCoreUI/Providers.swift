@@ -32,6 +32,7 @@ public final class KIDCoreContext: ObservableObject {
         sleep: @escaping @Sendable (Int) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0) * 1_000_000) }
     ) {
         self.client = client
+        client.locale = localization?.locale
         asks = AskWatcher(client: client, sessions: sessions)
         asks.start()
         self.appearance = appearance
@@ -46,6 +47,7 @@ public final class KIDCoreContext: ObservableObject {
     func setLocalization(_ localization: KIDLocalization?) {
         strings = mergeStrings(localization)
         locale = localization?.locale
+        client.locale = locale
         jurisdictions = localizeJurisdictions(strings, locale)
     }
 

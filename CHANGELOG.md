@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2
+
+- **Breaking:** `SettingsChallengeStatus` has a new `fail` value for a sent request that failed, expired, wasn't approved, or passed with an asked permission still off. `error` now only means the request couldn't be sent.
+- `KIDSettings` shows why a request failed, such as "We could not verify your age.", in every locale and to VoiceOver.
+- Emails from k-ID, and the k-ID pages they link to, use the locale passed in `localization`.
+- The App Attest warning says to register the Team ID in Kai and use the production App Attest environment.
+- iOS README: App Attest works on any real device using the production App Attest environment, not only App Store or TestFlight builds.
+- Added PERMISSIONS.md, listing each permission's ID, name and parent-facing description.
+
 ## 1.0.1
 
 - Privacy manifest: the SDK ships a `PrivacyInfo.xcprivacy` that declares its use of `UserDefaults` and the data it sends to k-ID (age, session id and jurisdiction), so App Store Connect accepts apps that include it. See Privacy in the README.

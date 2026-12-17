@@ -337,6 +337,8 @@ package struct ClientOptions: Sendable {
 
 @MainActor
 package protocol KIDClient: AnyObject {
+    /// The locale of the localization the player sees, which their emails and the pages they open follow.
+    var locale: String? { get set }
     func ageGateCheck(_ age: AgeSignal?, platformAgeSignal: PlatformAgeSignal?, jurisdiction: String?) async throws
         -> AgeResult
     /// Whether the server will use a platform age signal from this client: an App Attest-verified app on a live key,
@@ -430,6 +432,7 @@ final class HTTPClient: KIDClient {
     private let transport: KIDTransport
     private let streamTransport: KIDStreamTransport
     private var clientTrust: ClientTrust?
+    var locale: String?
 
     init(_ options: ClientOptions) {
         publishableKey = options.publishableKey
@@ -650,7 +653,11 @@ final class HTTPClient: KIDClient {
     }
 
     func challengeSendEmail(_ challengeId: String, email: String?) async -> SendEmailResult {
-        let body = Schemas.SendEmailRequest(challengeId: challengeId, email: email.flatMap { $0.isEmpty ? nil : $0 })
+        let body = Schemas.SendEmailRequest(
+            challengeId: challengeId,
+            email: email.flatMap { $0.isEmpty ? nil : $0 },
+            locale: locale.flatMap { $0.isEmpty ? nil : $0 }
+        )
         let response = await post("/challenge/send-email", body)
         if response.ok { return SendEmailResult(ok: true) }
         return SendEmailResult(

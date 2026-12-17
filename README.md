@@ -4,6 +4,9 @@ The k-ID SDK for iOS apps. It adds an age gate with parental consent, adult age 
 where players manage their permissions, as SwiftUI views, composable pieces, or observable controllers for your own UI.
 The web SDK (`@k-id/core-react`) and the Android SDK share its surface, names, and behavior.
 
+Set it up with the [iOS guide](https://docs.k-id.com/kai/ios) on docs.k-id.com, and see the [Kai
+overview](https://docs.k-id.com/kai/overview) for how Kai works.
+
 ## Requirements
 
 iOS 15+. Swift 6 toolchain (Xcode 16+).
@@ -11,11 +14,11 @@ iOS 15+. Swift 6 toolchain (Xcode 16+).
 ## Install
 
 In Xcode, choose **File > Add Package Dependencies...**, enter `https://github.com/kidentify/k-id-core-sdk-ios`, choose
-**Up to Next Major Version** from `1.0.0`, and add the `KIDCoreUI` library to your app target. In a `Package.swift`:
+**Up to Next Major Version** from `1.0.2`, and add the `KIDCoreUI` library to your app target. In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/kidentify/k-id-core-sdk-ios", from: "1.0.0"),
+    .package(url: "https://github.com/kidentify/k-id-core-sdk-ios", from: "1.0.2"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [.product(name: "KIDCoreUI", package: "k-id-core-sdk-ios")]),
@@ -28,7 +31,7 @@ The SDK sends the app's bundle id as `Kid-App-Id`, and k-ID refuses calls from a
 
 - **Test key** (`kgp_test_...`): register the bundle id on the test allowlist. Simulators and CI work.
 - **Live key** (`kgp_live_...`): register the bundle id and its Apple Team ID. The SDK verifies the app with App
-  Attest, which works only in App Store and TestFlight builds, so use a test key while developing.
+  Attest, which works on a real device with the production App Attest environment, so use a test key while developing.
 
 ## Privacy
 
@@ -207,6 +210,8 @@ KIDCoreProvider(publishableKey: "kgp_test_...", baseURL: fapiURL, localization: 
 }
 ```
 
+The locale also sets the language of the emails k-ID sends to the player or a parent, and of the k-ID page their link opens.
+
 `getKIDLocalization(Locale.preferredLanguages.first ?? "en")` picks the locale for the player's language, falling
 back to English. `KID_LOCALES` lists the supported locales. An Arabic locale lays the views out right to left.
 
@@ -244,8 +249,8 @@ On iOS 26 and later the age gate first asks for the player's Apple Declared Age 
 minimum, access and civil ages as the age gates. When the player shares it, the range stands in for the age step and
 the player never sees it. It needs the `com.apple.developer.declared-age-range` entitlement: enable the Declared Age
 Range capability on your target in Xcode. Without it, or when the player declines, the gate asks for their age as
-usual. It is asked only from an app App Attest has verified (a live key in an App Store or TestFlight build), or from
-any app on a test key, and never when you pass `age`.
+usual. It is asked only from an app App Attest has verified (a live key on a real device), or from any app on a test
+key, and never when you pass `age`.
 
 ## Declare (test keys)
 
@@ -269,7 +274,8 @@ KIDDeclare(
 k-ID already has, pass `nil` (or `.clear`) to clear it, or pass a value to set it.
 
 - `permissions` - required. Each `name` is a `PermissionName`, and `PermissionName.allCases` lists the catalog. An
-  unknown name is rejected, and the call fails naming it.
+  unknown name is rejected, and the call fails naming it. The full catalog of names, labels, and descriptions is in
+  [`PERMISSIONS.md`](./PERMISSIONS.md).
 - `privacyPolicyUrl` / `termsOfServiceUrl` - optional http(s) URLs. `nil` resets one to k-ID's default link.
 - `iconUrl` - optional app icon, a PNG or JPEG up to 5MB. A public https link is sent for k-ID to fetch; an image in
   the app (a file URL or path, such as a bundle resource) is read by the SDK and sent inline. `nil` removes it.

@@ -267,7 +267,7 @@ struct ChallengeEmailForm: View {
             .buttonStyle(.plain)
             .disabled(busy || !isValidEmail(email))
             if let error {
-                Text(error).kidElement(a, .danger)
+                Text(error).kidElement(a, .danger).announced(error)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

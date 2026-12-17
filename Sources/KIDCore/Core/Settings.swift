@@ -1,7 +1,9 @@
 import Foundation
 
+/// `error`: the player's own request failed and nothing was sent. `fail`: a sent challenge failed, expired, or passed
+/// with asked permissions still off.
 public enum SettingsChallengeStatus: String, Sendable {
-    case idle, sending, pending, error
+    case idle, sending, pending, error, fail
 }
 
 public struct SettingsChallengeState: Equatable, Sendable {
@@ -47,7 +49,9 @@ public struct KIDResult: Equatable, Sendable {
 
 @MainActor
 public final class SettingsController: ObservableObject {
-    @Published package private(set) var state: SettingsState
+    @Published package private(set) var state: SettingsState {
+        didSet { clearSettledOnceEnabled() }
+    }
 
     private let client: any KIDClient
     private let initial: SettingsInputs
@@ -105,7 +109,7 @@ public final class SettingsController: ObservableObject {
         if let local { return local }
         if let ask = asks.get(initial.sessionId) {
             return SettingsChallengeState(
-                status: ask.status == .pending ? .pending : .error, permissions: ask.permissions,
+                status: ask.status == .pending ? .pending : .fail, permissions: ask.permissions,
                 challengeId: ask.challengeId, challengeKind: ask.challengeKind)
         }
         return SettingsChallengeState(status: .idle, permissions: [], challengeId: nil)
@@ -131,6 +135,18 @@ public final class SettingsController: ObservableObject {
         if let session, session != prev { sessions?.publish(session) }
     }
 
+    // Once all its permissions are on, a failure no longer applies. Reads the watcher's live ask: the cached challenge
+    // can be stale and point at another screen's pending ask.
+    private func clearSettledOnceEnabled() {
+        guard let session = state.session else { return }
+        let enabled = Set(session.permissions.filter(\.enabled).map(\.permissionName))
+        let allOn = { (names: [PermissionName]) in !names.isEmpty && names.allSatisfy(enabled.contains) }
+        if let local, local.status == .error, allOn(local.permissions) { setLocal(nil) }
+        if let ask = asks.get(initial.sessionId), ask.status == .fail, allOn(ask.permissions) {
+            asks.clear(initial.sessionId)
+        }
+    }
+
     private func adoptSession(_ session: Session) {
         guard session != state.session, session.sessionId == initial.sessionId else { return }
         etag = nil
@@ -144,21 +160,21 @@ public final class SettingsController: ObservableObject {
     }
 
     @discardableResult
-    private func loadSession() async -> Bool {
+    private func loadSession() async -> SessionReread? {
         do {
             let read = try await client.sessionGet(initial.sessionId, etag: etag)
-            if read.notModified { return true }
-            guard read.session != nil else {
+            if read.notModified { return state.session.map(SessionReread.read) }
+            guard let session = read.session else {
                 state.error = read.notFound ?? toKIDError(nil)
-                return true
+                return .gone
             }
             etag = read.etag
-            commitSession(read.session)
-            return true
+            commitSession(session)
+            return .read(session)
         } catch {
             log(.error, "could not load the session \(error)")
             state.error = toKIDError(error)
-            return false
+            return nil
         }
     }
 
@@ -176,7 +192,7 @@ public final class SettingsController: ObservableObject {
         catchUpSession()
         if asksSubscription == nil { asksSubscription = asks.subscribe { [weak self] in self?.syncChallenge() } }
         if attachment == nil {
-            attachment = asks.attach(initial.sessionId) { [weak self] in await self?.loadSession() ?? true }
+            attachment = asks.attach(initial.sessionId) { [weak self] in await self?.loadSession() }
         }
         if ownsAsks { asks.start() }
         tasks.spawn { [weak self] in await self?.loadSession() }

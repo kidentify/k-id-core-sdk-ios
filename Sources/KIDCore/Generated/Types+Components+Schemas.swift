@@ -569,21 +569,29 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SendEmailRequest/email`.
             package var email: Swift.String?
+            /// The locale to use for the email using IETF BCP 47.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendEmailRequest/locale`.
+            package var locale: Swift.String?
             /// Creates a new `SendEmailRequest`.
             ///
             /// - Parameters:
             ///   - challengeId:
             ///   - email: The recipient. Omit to send to the challenge's existing approver (e.g. a guardian upgrade on a linked session). Required to verify age, which goes to the player's own email.
+            ///   - locale: The locale to use for the email using IETF BCP 47.
             package init(
                 challengeId: Swift.String,
-                email: Swift.String? = nil
+                email: Swift.String? = nil,
+                locale: Swift.String? = nil
             ) {
                 self.challengeId = challengeId
                 self.email = email
+                self.locale = locale
             }
             package enum CodingKeys: String, CodingKey {
                 case challengeId
                 case email
+                case locale
             }
         }
         /// - Remark: Generated from `#/components/schemas/SendEmailResponse`.

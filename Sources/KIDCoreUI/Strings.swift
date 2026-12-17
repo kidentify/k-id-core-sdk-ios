@@ -43,6 +43,8 @@ public struct KIDStrings: Equatable, Sendable {
         /// Shown in place of `waiting` while the player's own age check is out.
         public var verifying: String
         public var error: String
+        public var ageCheckFailed: String
+        public var grownupDeclined: String
     }
 
     public var jurisdiction: Jurisdiction
@@ -137,6 +139,8 @@ public struct KIDLocalization: Equatable, Sendable {
         public var waiting: String?
         public var verifying: String?
         public var error: String?
+        public var ageCheckFailed: String?
+        public var grownupDeclined: String?
 
         public init(
             title: String? = nil,
@@ -150,7 +154,9 @@ public struct KIDLocalization: Equatable, Sendable {
             asking: String? = nil,
             waiting: String? = nil,
             verifying: String? = nil,
-            error: String? = nil
+            error: String? = nil,
+            ageCheckFailed: String? = nil,
+            grownupDeclined: String? = nil
         ) {
             self.title = title
             self.enabledLabel = enabledLabel
@@ -164,6 +170,8 @@ public struct KIDLocalization: Equatable, Sendable {
             self.waiting = waiting
             self.verifying = verifying
             self.error = error
+            self.ageCheckFailed = ageCheckFailed
+            self.grownupDeclined = grownupDeclined
         }
     }
 
@@ -244,6 +252,8 @@ func mergeStrings(_ overrides: KIDLocalization?) -> KIDStrings {
         s.settings.waiting = o.waiting ?? s.settings.waiting
         s.settings.verifying = o.verifying ?? s.settings.verifying
         s.settings.error = o.error ?? s.settings.error
+        s.settings.ageCheckFailed = o.ageCheckFailed ?? s.settings.ageCheckFailed
+        s.settings.grownupDeclined = o.grownupDeclined ?? s.settings.grownupDeclined
     }
     s.subdivisions.merge(overrides.subdivisions ?? [:]) { _, override in override }
     for (name, copy) in overrides.permissions ?? [:] {

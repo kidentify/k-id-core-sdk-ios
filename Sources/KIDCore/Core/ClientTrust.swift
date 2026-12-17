@@ -326,7 +326,7 @@ final class ClientTrust {
         } else if appAttest != nil {
             // A key the server didn't accept is dropped, so the next mint attests a fresh one.
             if body.keyId != nil { keyStore.save(nil) }
-            log(.warn, "App Attest failed. It works only in App Store and TestFlight builds; use a test key while developing.")
+            log(.warn, "App Attest failed. Register the app's Team ID in Kai and use the production App Attest environment.")
         }
         return Token(value: minted.clientToken, expiresAt: minted.expiresAt, trustLevel: minted.trustLevel)
     }

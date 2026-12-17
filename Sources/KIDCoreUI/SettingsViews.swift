@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+    import UIKit
+#endif
 
 extension KIDStrings {
     func permissionName(_ name: String) -> String { permissions[name]?.name ?? name }
@@ -17,9 +20,47 @@ func verifyAgeStep(after res: KIDResult, sentEmail: Bool) -> (step: VerifyAgeSte
     return (.verify, code)
 }
 
-/// The grownup form after its own ask: a failure stages the asked permissions again, with the error.
-func grownupAskReset(after res: KIDResult, asked names: [PermissionName]) -> (staged: [PermissionName], failed: KIDErrorCode?) {
-    res.ok ? ([], nil) : (names, res.error?.code ?? .unavailable)
+func grownupAskReset(after res: KIDResult, asked names: [PermissionName], in permissions: [Permission]) -> (
+    staged: [PermissionName], failed: KIDErrorCode?
+) {
+    res.ok ? ([], nil) : (stillOff(names, in: permissions), res.error?.code ?? .unavailable)
+}
+
+func ageCheckFailed(_ challenge: SettingsChallengeState, for name: PermissionName) -> Bool {
+    challenge.status == .fail && challenge.challengeKind == .ageAssurance && challenge.permissions.contains(name)
+}
+
+enum GrownupFailure: Equatable {
+    case ownAsk, declined
+}
+
+func stillOff(_ names: [PermissionName], in permissions: [Permission]) -> [PermissionName] {
+    let enabled = Set(permissions.filter(\.enabled).map(\.permissionName))
+    return names.filter { !enabled.contains($0) }
+}
+
+func grownupFailure(
+    _ challenge: SettingsChallengeState, failedAsk: [PermissionName], permissions: [Permission]
+) -> GrownupFailure? {
+    if !stillOff(failedAsk, in: permissions).isEmpty { return .ownAsk }
+    let grownup = challenge.challengeKind == .parentalConsent || (challenge.challengeKind == nil && challenge.status == .fail)
+    guard grownup, !stillOff(challenge.permissions, in: permissions).isEmpty else { return nil }
+    switch challenge.status {
+    case .fail: return .declined
+    case .error: return .ownAsk
+    default: return nil
+    }
+}
+
+extension View {
+    /// Reads the message out as it appears, like a web `role="alert"`.
+    func announced(_ message: String) -> some View {
+        onAppear {
+            #if os(iOS)
+                UIAccessibility.post(notification: .announcement, argument: message)
+            #endif
+        }
+    }
 }
 
 private struct PlayerRow: View {
@@ -54,7 +95,7 @@ private struct PlayerRow: View {
                 .disabled(busy)
                 .accessibilityLabel(name)
                 if failed {
-                    Text(t.error).kidElement(a, .danger)
+                    Text(t.error).kidElement(a, .danger).announced(t.error)
                 }
             }
             .kidElement(a, .controlColumn)
@@ -116,8 +157,10 @@ private struct VerifyAgeRow: View {
                     .disabled(disabled)
                     .accessibilityLabel("\(strings.verifyAge.title) \(name)")
                     if let failedCode {
-                        Text(failedCode == .invalidRequest ? strings.verifyAge.invalidEmail : strings.verifyAge.error)
-                            .kidElement(a, .danger)
+                        let message = failedCode == .invalidRequest ? strings.verifyAge.invalidEmail : strings.verifyAge.error
+                        Text(message).kidElement(a, .danger).announced(message)
+                    } else if ageCheckFailed(challenge, for: permission.permissionName) {
+                        Text(t.ageCheckFailed).kidElement(a, .danger).announced(t.ageCheckFailed)
                     }
                 }
                 .kidElement(a, .controlColumn)
@@ -164,14 +207,15 @@ public struct KIDPermissionSettings: View {
     @State private var failedCode: KIDErrorCode?
     // The ask this form sent itself, so a Verify age row's request never shows here.
     @State private var asking = false
-    @State private var askFailed = false
+    @State private var failedAsk: [PermissionName] = []
 
     public init() {}
 
-    private func reseed(_ challenge: SettingsChallengeState) {
-        if challenge.status != .error { askFailed = false }
-        if challenge.status == .error && challenge.challengeKind == .parentalConsent && staged.isEmpty {
-            staged = challenge.permissions
+    private func reseed(_ challenge: SettingsChallengeState, _ permissions: [Permission]) {
+        let failed = challenge.status == .error || challenge.status == .fail
+        if !failed { failedAsk = [] }
+        if failed && challenge.challengeKind == .parentalConsent && staged.isEmpty {
+            staged = stillOff(challenge.permissions, in: permissions)
         }
     }
 
@@ -182,10 +226,10 @@ public struct KIDPermissionSettings: View {
         asking = true
         let res = await settings.upgrade(names, approverEmail: hasApproverEmail ? nil : approverEmail)
         asking = false
-        let reset = grownupAskReset(after: res, asked: names)
+        let reset = grownupAskReset(after: res, asked: names, in: settings.permissionSettings.permissions)
         if !reset.staged.isEmpty { staged = reset.staged }
         failedCode = reset.failed
-        askFailed = reset.failed != nil
+        failedAsk = reset.staged
     }
 
     public var body: some View {
@@ -196,10 +240,10 @@ public struct KIDPermissionSettings: View {
         let inFlight = s.challenge.status == .sending || s.challenge.status == .pending
         let needsEmail = !s.hasApproverEmail && !inFlight
         let waiting = s.challenge.status == .pending && s.challenge.challengeKind != .ageAssurance
-        let grownupFailed = askFailed || (s.challenge.status == .error && s.challenge.challengeKind == .parentalConsent)
+        let failure = grownupFailure(s.challenge, failedAsk: failedAsk, permissions: s.permissions)
         Group {
             if s.error != nil && !s.isLoaded {
-                Text(t.error).kidElement(a, .danger)
+                Text(t.error).kidElement(a, .danger).announced(t.error)
             } else if s.isLoaded {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(s.permissions.filter { $0.managedBy != .prohibited }, id: \.name) { p in
@@ -237,19 +281,24 @@ public struct KIDPermissionSettings: View {
                         }
                         .kidElement(a, .askForm)
                     }
-                    if grownupFailed {
-                        Text(
+                    if failure == .declined {
+                        Text(t.grownupDeclined).kidElement(a, .danger).announced(t.grownupDeclined)
+                    } else if failure == .ownAsk {
+                        let message =
                             s.hasApproverEmail
-                                ? t.error
-                                : failedCode == .invalidRequest ? strings.askAnAdult.invalidEmail : strings.askAnAdult.error
-                        )
-                        .kidElement(a, .danger)
+                            ? t.error
+                            : failedCode == .invalidRequest ? strings.askAnAdult.invalidEmail : strings.askAnAdult.error
+                        Text(message).kidElement(a, .danger).announced(message)
                     }
                 }
             }
         }
-        .onAppear { reseed(s.challenge) }
-        .onChange(of: s.challenge) { reseed($0) }
+        .onAppear { reseed(s.challenge, s.permissions) }
+        .onChange(of: s.challenge) { reseed($0, s.permissions) }
+        .onChange(of: s.permissions) {
+            staged = stillOff(staged, in: $0)
+            if stillOff(failedAsk, in: $0).isEmpty { failedAsk = [] }
+        }
     }
 }
 
