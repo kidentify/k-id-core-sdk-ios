@@ -1136,6 +1136,129 @@ package enum Operations {
             }
         }
     }
+    /// Gives a parental consent or session upgrade challenge a new code and link, for when its code has expired.
+    ///
+    /// An email already sent for the challenge keeps working. The challenge's own deadline does not move.
+    ///
+    /// - Remark: HTTP `POST /challenge/generate-otp`.
+    /// - Remark: Generated from `#/paths//challenge/generate-otp/post(generateChallengeOtp)`.
+    package enum GenerateChallengeOtp {
+        package static let id: Swift.String = "generateChallengeOtp"
+        package struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/challenge/generate-otp/POST/header`.
+            package struct Headers: Sendable, Hashable {
+                package var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GenerateChallengeOtp.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                package init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GenerateChallengeOtp.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            package var headers: Operations.GenerateChallengeOtp.Input.Headers
+            /// - Remark: Generated from `#/paths/challenge/generate-otp/POST/requestBody`.
+            @frozen package enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/challenge/generate-otp/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.GenerateChallengeOtpRequest)
+            }
+            package var body: Operations.GenerateChallengeOtp.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            package init(
+                headers: Operations.GenerateChallengeOtp.Input.Headers = .init(),
+                body: Operations.GenerateChallengeOtp.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen package enum Output: Sendable, Hashable {
+            package struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/challenge/generate-otp/POST/responses/200/content`.
+                @frozen package enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/challenge/generate-otp/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.GenerateChallengeOtpResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    package var json: Components.Schemas.GenerateChallengeOtpResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                package var body: Operations.GenerateChallengeOtp.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                package init(body: Operations.GenerateChallengeOtp.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The new code and link
+            ///
+            /// - Remark: Generated from `#/paths//challenge/generate-otp/post(generateChallengeOtp)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GenerateChallengeOtp.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            package var ok: Operations.GenerateChallengeOtp.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen package enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            package init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            package var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            package static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// This API is used to send a parent-invite challenge to an email address. Available only for players who don't require parental consent.
     ///
     /// - Remark: HTTP `POST /challenge/invite-parent`.

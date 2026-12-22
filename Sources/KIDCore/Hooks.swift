@@ -11,6 +11,11 @@ public struct UseKIDAgeGate {
     public let requirements: Requirements?
     /// Send the challenge email. Valid only after a challenge exists; re-callable to re-send a correction.
     public let submit: () async -> KIDResult
+    /// What a grownup with the player needs to approve on their own phone: set from the moment the challenge exists
+    /// until it is approved or ends; nil after a resume.
+    public let parentCode: ParentCode?
+    /// Replaces an expired `parentCode` with a new one for the same challenge. Valid only while `parentCode` is set.
+    public let refreshParentCode: () async -> KIDResult
 }
 
 @MainActor
@@ -51,7 +56,10 @@ public struct UseKIDPermissionSettings {
     public let change: (PermissionName, Bool) async -> KIDResult
     public let hasApproverEmail: Bool
     let upgradeAction: ([PermissionName], String?) async -> KIDResult
-    /// Asks the grownup to approve all of `names` in one email. Pass `approverEmail` when `hasApproverEmail` is false.
+    /// Asks the grownup to approve all of `names` in one request. When `hasApproverEmail` is false, calling it without
+    /// an email shows a code (`challenge.parentCode`); calling it again with an email sends the request too. If the
+    /// email fails for a request with a code, this returns the error and the request stays pending with its code; call
+    /// it again with the same permissions to retry the email.
     ///
     /// A permission with a `verifiedAgeThreshold` needs the player's own age check instead: without an email this
     /// returns `invalidRequest` when that check is needed; call it again with the player's own email.
@@ -59,6 +67,8 @@ public struct UseKIDPermissionSettings {
         await upgradeAction(names, approverEmail)
     }
     public let challenge: SettingsChallengeState
+    /// Replaces an expired `challenge.parentCode` with a new one for the same request. Valid only while it is set.
+    public let refreshParentCode: () async -> KIDResult
     public let refresh: () async -> Void
 }
 
@@ -71,7 +81,11 @@ extension AgeGateController {
             sessionId: state.sessionId,
             error: state.error,
             requirements: state.requirements,
-            submit: { [weak self] in await self?.submit() ?? KIDResult(ok: false, error: localKIDError()) }
+            submit: { [weak self] in await self?.submit() ?? KIDResult(ok: false, error: localKIDError()) },
+            parentCode: state.parentCode,
+            refreshParentCode: { [weak self] in
+                await self?.refreshParentCode() ?? KIDResult(ok: false, error: localKIDError())
+            }
         )
     }
 
@@ -146,6 +160,9 @@ extension SettingsController {
                 await self?.upgrade(names, approverEmail: approverEmail) ?? KIDResult(ok: false, error: localKIDError())
             },
             challenge: state.challenge,
+            refreshParentCode: { [weak self] in
+                await self?.refreshParentCode() ?? KIDResult(ok: false, error: localKIDError())
+            },
             refresh: { [weak self] in await self?.refresh() }
         )
     }

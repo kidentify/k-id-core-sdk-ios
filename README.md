@@ -14,11 +14,11 @@ iOS 15+. Swift 6 toolchain (Xcode 16+).
 ## Install
 
 In Xcode, choose **File > Add Package Dependencies...**, enter `https://github.com/kidentify/k-id-core-sdk-ios`, choose
-**Up to Next Major Version** from `1.0.2`, and add the `KIDCoreUI` library to your app target. In a `Package.swift`:
+**Up to Next Major Version** from `1.1.0`, and add the `KIDCoreUI` library to your app target. In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/kidentify/k-id-core-sdk-ios", from: "1.0.2"),
+    .package(url: "https://github.com/kidentify/k-id-core-sdk-ios", from: "1.1.0"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [.product(name: "KIDCoreUI", package: "k-id-core-sdk-ios")]),
@@ -93,10 +93,11 @@ Its `KIDCoreContext` is in the environment: `strings` and `jurisdictions`.
   the client IP (falls back to the picker). Omit to show the picker.
 - `age` - `AgeSignal` (`.dateOfBirth("YYYY-MM-DD")` or `.age(n)`). Omit to show `KIDCollectAge`.
 - `email` - the grownup's email for consent, or the player's own email for adult age verification. Omit to show
-  `KIDAskAnAdult` / `KIDVerifyAge`.
+  `KIDAskAnAdult` / `KIDVerifyAge`'s email form. The grownup's QR code and code still show.
 - `challengeId` / `sessionId` - resume. The SDK keeps only its device key; it stores no session or challenge ids:
   store the ids from the callbacks below and pass them back.
-- `onChallenge` - fires once a challenge's email is sent.
+- `onChallenge` - fires once a challenge's email is sent. A challenge shown only as a code is not reported and can't
+  be resumed.
 - `onSession` - fires once the session is established.
 - `onClaim` - fires once the age check has a result, passed or pending, with a one-time token for your backend.
 
@@ -105,7 +106,8 @@ Age and jurisdiction freeze once the check runs; later changes are ignored with 
 ## `KIDSettingsProvider` - wrap the settings menu
 
 - `sessionId` - required; the session from the age gate's `onSession`.
-- `challengeId` / `onChallenge` - resume an in-flight grownup ask. `onChallenge` fires once the ask's email is sent.
+- `challengeId` / `onChallenge` - resume an in-flight grownup ask. `onChallenge` fires once the ask's email is sent; an
+  ask shown only as a code is not reported and can't be resumed.
 
 ## Integration tiers
 
@@ -114,7 +116,8 @@ Three levels of control, across both surfaces: the age gate (`KIDSessionProvider
 
 **Tier 1 - drop-in views.** `KIDAgeGate` draws the capture itself while `running`. For the other states it renders the
 slot you give it, `KIDAgeGatePending`, `KIDAgeGatePass`, `KIDAgeGateProhibited`, `KIDAgeGateFail` or
-`KIDAgeGateError`, and nothing if you leave one out, so provide at least `KIDAgeGatePass`. There is no reset: recover
+`KIDAgeGateError`, and nothing if you leave one out, so provide at least `KIDAgeGatePass`. While a parent's approval is
+pending, the grownup's QR code and code show above your pending slot. There is no reset: recover
 from `error` by recreating `KIDSessionProvider`, for example by changing its `.id(...)`.
 
 `KIDSettings` is the all-in-one permission menu inside `KIDSettingsProvider`: player-managed permissions get an on/off
@@ -130,7 +133,10 @@ not at all once you supply the matching provider input. The callbacks only obser
 - `KIDSelectJurisdiction(onSelect:)` - the jurisdiction picker. `onSelect` gets the chosen code.
 - `KIDCollectAge(methods:onSubmit:)` - `methods` is your preferred order of `.ageSlider` / `.dateOfBirth`, limited to
   what the jurisdiction approves; omit it for age slider, then date of birth. `onSubmit` gets the `AgeSignal`.
-- `KIDAskAnAdult(onSent:)` - the grownup's email with a built-in send. `onSent` gets the email once it has gone out.
+- `KIDAskAnAdult(onSent:)` - the parent step: a QR code and a code a grownup who is with the player can use on their own
+  phone, and the grownup's email with a built-in send. The code stays until the grownup answers, even after the email
+  goes out. `onSent` gets the email once it has gone out; a grownup who approves by QR code or code passes the gate
+  without it.
 - `KIDVerifyAge(onSent:)` - for an adults-only product: emails the player a link to verify their age on k-ID.
   `onSent` gets the email once it has gone out.
 
@@ -156,7 +162,8 @@ Each web hook is a property:
   jurisdiction's `digitalConsentAge`, `civilAge`, `minimumAge` and `accessAge`), and `submit()`, which
   sends the challenge email once the check has produced a challenge and can be called again to re-send.
   `challengeKind` is `.parentalConsent` when the email goes to a parent and `.ageAssurance` when it goes to the player, or `nil`
-  before there is a challenge.
+  before there is a challenge. `parentCode` is set from the moment the challenge exists until it is approved or ends,
+  and is nil after a resume; `refreshParentCode()` replaces it. See [A grownup with the player](#a-grownup-with-the-player).
 - `gate.session` - `session`, `permissions` (a name to enabled map), `sessionId`, `isLoaded`, `ageVerification`
   (`verifiedAge`, counting birthdays since, and `verifiedAt` once the player has proven an age, else nil),
   `verifyAge`, and `refresh()`, a cheap re-read. The player is a verified adult when
@@ -177,8 +184,13 @@ Each web hook is a property:
   check is needed; call it again with the player's own email (never the grownup's), `upgrade([name], approverEmail:
   playerEmail)`, and k-ID emails the player a link to verify their age; `.guardian` -> collect a set and `upgrade(names)` (one request,
   emailed to the player's grownup); `.prohibited` -> hide it. One `upgrade` can't mix permissions that have a
-  `verifiedAgeThreshold` with ones that don't: k-ID rejects it with `invalidRequest`. When `hasApproverEmail` is false, ask for the grownup's
-  email and pass `upgrade(names, approverEmail:)`. `challenge` is the in-flight ask; its `challengeKind` is
+  `verifiedAgeThreshold` with ones that don't: k-ID rejects it with `invalidRequest`. When `hasApproverEmail` is false, `upgrade(names)`
+  without an email shows a code, and calling it again with an email, `upgrade(names, approverEmail:)`, sends the request
+  too; `KIDSettings` does this for you.
+  If the email fails for a request with a code, `upgrade` returns the error and the request stays pending with its
+  code; call it again with the same permissions to retry the email.
+  `challenge` is the in-flight ask; its `parentCode` is set while it waits on the
+  grownup and has a code, and `refreshParentCode()` replaces it. Its `challengeKind` is
   `.parentalConsent` while it waits on the grownup and `.ageAssurance` while it waits on the player's own age check, and
   nil until known. `change` and `upgrade` return a `KIDResult` (see [Errors](#errors)).
 
@@ -187,6 +199,19 @@ Two steps `KIDCollectAge` and `KIDAskAnAdult` handle for you, you drive yourself
 - Age: `requirements.approvedAgeCollectionMethods` lists the inputs the jurisdiction allows (nil until a jurisdiction is
   set). Collect one and pass it as the `age` input (`date-of-birth` -> `.dateOfBirth`, `age-slider` -> `.age`).
 - Consent and adult verification: the `email` input alone does not send. Once a challenge exists, pass `email`, then call `submit()`.
+
+### A grownup with the player
+
+A grownup who is with the player can approve on their own phone instead of waiting for the email. `parentCode`
+(`gate.ageGate.parentCode`, or `challenge.parentCode` in settings) is a `ParentCode`: `code`, `url`, `website` and
+`expiresAt`. To show it on your own screen:
+
+- Draw a QR code from `url` exactly as given, for example with Core Image's `CIQRCodeGenerator`. Don't change it: its
+  `s=qr` tag is how k-ID counts approvals that arrive by QR code.
+- Show `code` and tell the grownup to type it at `website`.
+- Check `expiresAt`. Once it has passed, call `refreshParentCode()` for a new code for the same request.
+
+Keep offering the email too.
 
 A permission's name is a `PermissionName` value (`.voiceChat`); a session's `Permission` gives it as `permissionName`.
 Client-side permissions gate what a player sees. Enforce the real capability server-side.

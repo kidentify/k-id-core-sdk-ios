@@ -68,10 +68,22 @@ public struct Permission: Codable, Hashable, Sendable {
 public struct Challenge: Codable, Hashable, Sendable {
     public var challengeId: String
     public var type: String?
+    /// The code a grownup with the player types to open the challenge on their own phone.
+    public var oneTimePassword: String?
+    /// When `oneTimePassword` and `url` stop working, as an ISO 8601 date.
+    public var otpExpiresAt: String?
+    /// The link to show as a QR code, exactly as received.
+    public var url: String?
 
-    public init(challengeId: String, type: String? = nil) {
+    public init(
+        challengeId: String, type: String? = nil, oneTimePassword: String? = nil, otpExpiresAt: String? = nil,
+        url: String? = nil
+    ) {
         self.challengeId = challengeId
         self.type = type
+        self.oneTimePassword = oneTimePassword
+        self.otpExpiresAt = otpExpiresAt
+        self.url = url
     }
 }
 

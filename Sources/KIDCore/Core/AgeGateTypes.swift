@@ -31,6 +31,8 @@ package struct AgeGateState: Sendable {
     package var claimToken: String?
     package var rawChallengeStatus: RawChallengeStatus?
     package var expiresAt: Date?
+    /// Set while a parental consent challenge can be opened with a QR code or a code.
+    package var parentCode: ParentCode?
     package var requirements: Requirements?
     package var emailProvided: Bool
     /// Why the gate ended in `.error`: a k-ID API error as is, and any other failure as `.unavailable`.

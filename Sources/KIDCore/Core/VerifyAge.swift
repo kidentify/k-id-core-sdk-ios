@@ -24,6 +24,8 @@ public final class VerifyAgeController: ObservableObject {
     private let sessionId: String
     private let civilAge: @MainActor () async throws -> Int?
     private let onSession: (@MainActor (Session) -> Void)?
+    private let order: SessionOrder?
+    private let onDropped: (@MainActor () -> Void)?
     private let now: () -> Date
     private let setTimer: SetTimer
     private let clearTimer: ClearTimer
@@ -61,11 +63,17 @@ public final class VerifyAgeController: ObservableObject {
     ///   - civilAge: The civil age of the session's jurisdiction, which the re-read session must prove before the flow
     ///     passes.
     ///   - onSession: Receives the session re-read once k-ID reports a pass.
+    ///   - order: The client's session order: the confirming read takes a ticket when sent, and reaches `onSession`
+    ///     only if no newer session read or write has committed meanwhile.
+    ///   - onDropped: Called when the confirming read was dropped as older than a commit, so the owner repairs it with
+    ///     a fresh read.
     package init(
         client: any KIDClient,
         sessionId: String,
         civilAge: @escaping @MainActor () async throws -> Int?,
         onSession: (@MainActor (Session) -> Void)? = nil,
+        order: SessionOrder? = nil,
+        onDropped: (@MainActor () -> Void)? = nil,
         pollIntervalMs: Int? = nil,
         now: @escaping () -> Date = Date.init,
         setTimer: SetTimer? = nil,
@@ -78,6 +86,8 @@ public final class VerifyAgeController: ObservableObject {
         self.sessionId = sessionId
         self.civilAge = civilAge
         self.onSession = onSession
+        self.order = order
+        self.onDropped = onDropped
         self.now = now
         self.setTimer = setTimer ?? defaultSetTimer
         self.clearTimer = clearTimer ?? defaultClearTimer
@@ -149,9 +159,16 @@ public final class VerifyAgeController: ObservableObject {
         let verifiedAge: Int?
         let civil: Int?
         do {
+            let ticket = order?.take(sessionId)
             let read = try await client.sessionGet(sessionId, etag: nil)
             guard id == confirmation else { return }
-            if let session = read.session { onSession?(session) }
+            if let session = read.session {
+                if ticket.map({ order?.admit(sessionId, $0) ?? true }) ?? true {
+                    onSession?(session)
+                } else {
+                    onDropped?()
+                }
+            }
             verifiedAge = read.session?.ageVerification?.verifiedAge
             civil = try await civilAge()
             guard id == confirmation else { return }

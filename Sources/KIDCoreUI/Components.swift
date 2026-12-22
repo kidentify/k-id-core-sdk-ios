@@ -296,14 +296,25 @@ private struct GateEmailForm: View {
     let onSent: ((String) -> Void)?
 
     var body: some View {
-        if flow.state.step == step && !flow.state.emailProvided {
-            ChallengeEmailForm(
-                strings: strings,
-                element: element,
-                setEmail: flow.setEmail,
-                send: { await flow.submit() },
-                onSent: onSent
-            )
+        let showsForm = flow.state.step == step && !flow.state.emailProvided
+        // The code shows from the moment the challenge exists until the grownup answers, even after the email is sent.
+        let parentCode = step == .parentalConsent ? flow.state.parentCode : nil
+        if showsForm || parentCode != nil {
+            VStack(spacing: 12) {
+                if let parentCode {
+                    ParentCodeCard(parentCode: parentCode, refresh: { await flow.refreshParentCode() })
+                }
+                if showsForm {
+                    if parentCode != nil { OrDivider() }
+                    ChallengeEmailForm(
+                        strings: strings,
+                        element: element,
+                        setEmail: flow.setEmail,
+                        send: { await flow.submit() },
+                        onSent: onSent
+                    )
+                }
+            }
         }
     }
 }

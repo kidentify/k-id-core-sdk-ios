@@ -149,6 +149,18 @@ package struct SendEmailResult: Sendable {
     var error: KIDError?
 }
 
+private struct GeneratedOtp: Decodable {
+    var oneTimePassword: String
+    var otpExpiresAt: String
+    var url: String
+}
+
+/// A challenge's new code, its expiry and its link, or why it could not be had.
+package struct GenerateOtpResult: Sendable {
+    var otp: Challenge?
+    var error: KIDError?
+}
+
 public enum KIDErrorCode: String, Sendable {
     case invalidRequest = "invalid_request"
     case unauthorized
@@ -353,6 +365,8 @@ package protocol KIDClient: AnyObject {
     func challengeStream(_ challengeId: String, onStatus: @escaping @MainActor (ChallengeStatus) async -> Void)
         async throws -> ChallengeStreamEnd
     func challengeSendEmail(_ challengeId: String, email: String?) async -> SendEmailResult
+    /// Gives a parental consent or session upgrade challenge a new code and link, once its code has expired.
+    func challengeGenerateOtp(_ challengeId: String) async -> GenerateOtpResult
     func challengeInviteParent(_ sessionId: String, parentEmail: String, playerName: String?) async throws
         -> InviteParentResult
     func sessionChange(_ sessionId: String, name: PermissionName, enabled: Bool) async -> SessionChangeResult
@@ -662,6 +676,19 @@ final class HTTPClient: KIDClient {
         if response.ok { return SendEmailResult(ok: true) }
         return SendEmailResult(
             ok: false, error: kidError(response, MessageKeys(notFound: .challengeNotFound, invalid: .challengeResolved)))
+    }
+
+    func challengeGenerateOtp(_ challengeId: String) async -> GenerateOtpResult {
+        let response = await post("/challenge/generate-otp", Schemas.GenerateChallengeOtpRequest(challengeId: challengeId))
+        do {
+            let otp = try decoded(response, GeneratedOtp.self, MessageKeys(notFound: .challengeNotFound))
+            return GenerateOtpResult(
+                otp: Challenge(
+                    challengeId: challengeId, oneTimePassword: otp.oneTimePassword, otpExpiresAt: otp.otpExpiresAt,
+                    url: otp.url))
+        } catch {
+            return GenerateOtpResult(error: toKIDError(error))
+        }
     }
 
     func challengeInviteParent(_ sessionId: String, parentEmail: String, playerName: String?) async throws

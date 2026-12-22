@@ -79,6 +79,11 @@ public final class AgeGateController: ObservableObject {
     private var checkAttempts = 0
     private var warnedLock = false
     private var etag: String?
+    private let order: SessionOrder
+    // One code request per challenge: a second refresh while it runs gets its result, so an older code never returns.
+    private let refreshes = ParentCodeRefreshes()
+    private var repairing = false
+    private var repairAgain = false
     private var backoff: Int
     private var timer: AnyObject?
     private var verifyAge: (sessionId: String, controller: VerifyAgeController, forward: AnyCancellable)?
@@ -124,6 +129,7 @@ public final class AgeGateController: ObservableObject {
         self.client = client
         self.platformAgeSignal = platformAgeSignal
         self.sessions = sessions
+        order = sessions?.order ?? SessionOrder()
         self.now = now
         self.setTimer = setTimer ?? defaultSetTimer
         self.clearTimer = clearTimer ?? defaultClearTimer
@@ -147,6 +153,7 @@ public final class AgeGateController: ObservableObject {
             claimToken: nil,
             rawChallengeStatus: initial.challengeId != nil ? .pending : nil,
             expiresAt: nil,
+            parentCode: nil,
             requirements: nil,
             emailProvided: initial.email != nil,
             error: nil
@@ -191,6 +198,8 @@ public final class AgeGateController: ObservableObject {
         let prev = state.session
         var next = state
         patch(&next)
+        // The code stays until the grownup answers, since they may still scan it after the email goes out.
+        if next.status != .running, next.status != .pending { next.parentCode = nil }
         next.step = computeStep(next)
         state = next
         syncVerifyAge()
@@ -222,6 +231,9 @@ public final class AgeGateController: ObservableObject {
                 self?.etag = nil
                 self?.commit { $0.session = session }
             },
+            order: order,
+            // A dropped confirming read is repaired here, so the session it may have missed still reaches the gate.
+            onDropped: { [weak self] in self?.repair(sessionId) },
             pollIntervalMs: interval,
             now: now,
             setTimer: setTimer,
@@ -282,8 +294,13 @@ public final class AgeGateController: ObservableObject {
         scheduleWithinDeadline(stream.start(challengeId) ? nil : delay)
     }
 
+    // A grownup with the player can approve by QR code or code before any email is sent.
+    private var watching: Bool {
+        state.status == .pending || (state.status == .running && state.parentCode != nil)
+    }
+
     private func rearm() {
-        guard !polling, timer == nil, !stream.active, state.challengeId != nil, state.status == .pending else { return }
+        guard !polling, timer == nil, !stream.active, state.challengeId != nil, watching else { return }
         backoff = interval
         watch(0)
     }
@@ -382,9 +399,16 @@ public final class AgeGateController: ObservableObject {
                 return
             }
             if res.status == "PASS" {
+                // The check mints this session, so no other request for it can be in flight: its ticket is taken as
+                // its id first arrives, and an older copy still never replaces a newer one in the store.
+                let minted = res.session.flatMap { session in
+                    admitRead(
+                        session.sessionId, order.take(session.sessionId),
+                        SessionRead(session: session, etag: nil, notModified: false))
+                }
                 commit {
                     $0.status = .pass
-                    $0.session = res.session
+                    $0.session = minted
                     $0.sessionId = res.session?.sessionId
                     $0.challengeId = nil
                     $0.claimToken = res.claimToken
@@ -399,7 +423,9 @@ public final class AgeGateController: ObservableObject {
                     $0.challengeKind = kind
                     $0.rawChallengeStatus = .pending
                     $0.claimToken = res.claimToken
+                    $0.parentCode = kind == .parentalConsent ? ParentCode(challenge) : nil
                 }
+                if state.parentCode != nil { watch(interval) }
                 return
             }
             fail(
@@ -443,6 +469,10 @@ public final class AgeGateController: ObservableObject {
         }
         let res = await client.challengeSendEmail(challengeId, email: email)
         if res.ok {
+            // A grownup may have answered by code, or the challenge ended, while the email was in flight; that stands.
+            guard state.challengeId == challengeId, state.status == .running || state.status == .pending else {
+                return KIDResult(ok: true)
+            }
             backoff = interval
             commit {
                 $0.status = .pending
@@ -454,6 +484,30 @@ public final class AgeGateController: ObservableObject {
         let error = res.error ?? toKIDError(nil)
         log(.error, "could not send the challenge email \(error)")
         return KIDResult(ok: false, error: error)
+    }
+
+    /// Replaces an expired parent code with a new one for the same challenge. Valid only while `parentCode` is set.
+    @discardableResult
+    package func refreshParentCode() async -> KIDResult {
+        guard let challengeId = state.challengeId, state.parentCode != nil else {
+            return KIDResult(ok: false, error: localKIDError())
+        }
+        return await refreshes.run(challengeId) { await requestParentCode(challengeId) }
+    }
+
+    private func requestParentCode(_ challengeId: String) async -> KIDResult {
+        let res = await client.challengeGenerateOtp(challengeId)
+        guard let otp = res.otp else {
+            let error = res.error ?? toKIDError(nil)
+            log(.error, "could not get a new parent code \(error)")
+            return KIDResult(ok: false, error: error)
+        }
+        if let parentCode = ParentCode(otp), state.challengeId == challengeId,
+            state.status == .running || state.status == .pending
+        {
+            commit { $0.parentCode = parentCode }
+        }
+        return KIDResult(ok: true)
     }
 
     private func firePoll() {
@@ -469,6 +523,8 @@ public final class AgeGateController: ObservableObject {
         guard let challengeId = state.challengeId else { return }
         do {
             let status = try await client.challengeGetStatus(challengeId)
+            // Another poll or the stream may have settled the challenge, or a new one began, while this read was out.
+            guard state.challengeId == challengeId, state.status == .running || state.status == .pending else { return }
             backoff = interval
             if try await handleStatus(status) { scheduleWithinDeadline(stream.active ? nil : interval) }
         } catch {
@@ -486,9 +542,9 @@ public final class AgeGateController: ObservableObject {
             let sessionId = status.sessionId ?? state.sessionId
             var session = state.session
             if let sessionId {
+                let ticket = order.take(sessionId)
                 let read = try await client.sessionGet(sessionId, etag: nil)
-                etag = read.etag
-                session = read.session ?? session
+                session = admitRead(sessionId, ticket, read) ?? session
             }
             stopTimer()
             stream.stop()
@@ -531,9 +587,9 @@ public final class AgeGateController: ObservableObject {
 
     private func resumeSession(_ sessionId: String) async {
         do {
+            let ticket = order.take(sessionId)
             let read = try await client.sessionGet(sessionId, etag: nil)
-            etag = read.etag
-            if let session = read.session {
+            if let session = admitRead(sessionId, ticket, read) {
                 commit {
                     $0.status = .pass
                     $0.rawChallengeStatus = .pass
@@ -612,6 +668,45 @@ public final class AgeGateController: ObservableObject {
 
     package func refreshSession() async throws {
         guard let sessionId = state.sessionId else { return }
+        try await readSession(sessionId)
+    }
+
+    // A session read in the client's order: a response older than a commit already made gives way to the newest copy
+    // there is (the session store's, else the gate's own), so the gate never publishes an older session over it. A
+    // dropped read may still have seen a later server change, so one repair read follows. The etag moves only with a
+    // commit.
+    private func admitRead(_ sessionId: String, _ ticket: Int, _ read: SessionRead) -> Session? {
+        guard let session = read.session else { return nil }
+        if order.admit(sessionId, ticket) {
+            etag = read.etag
+            return session
+        }
+        // Spawned, so it runs after the caller has committed and the repaired session lands on the gate's session.
+        repair(sessionId)
+        return sessions?.current(sessionId) ?? (state.sessionId == sessionId ? state.session : nil)
+    }
+
+    // One repair read in flight, and at most one more pass when another response is dropped meanwhile.
+    private func repair(_ sessionId: String) {
+        if repairing {
+            repairAgain = true
+            return
+        }
+        repairing = true
+        tasks.spawn { [weak self] in
+            guard let self else { return }
+            repeat {
+                repairAgain = false
+                do { try await readSession(sessionId) } catch { log(.error, "could not re-read the session \(error)") }
+            } while repairAgain
+            repairing = false
+        }
+    }
+
+    // In the client's session order: a response older than one already committed is dropped and repaired, since it
+    // may hold a change the newer read missed. The etag moves only with a commit.
+    private func readSession(_ sessionId: String) async throws {
+        let ticket = order.take(sessionId)
         let read: SessionRead
         do {
             read = try await client.sessionGet(sessionId, etag: etag)
@@ -620,9 +715,13 @@ public final class AgeGateController: ObservableObject {
         } catch {
             throw toKIDError(error)
         }
-        if read.notModified { return }
+        guard !read.notModified, let session = read.session else { return }
+        guard order.admit(sessionId, ticket) else {
+            repair(sessionId)
+            return
+        }
         etag = read.etag
-        if let session = read.session { commit { $0.session = session } }
+        if state.sessionId == sessionId { commit { $0.session = session } }
     }
 
     package func declarationFailed(_ error: Error?) {

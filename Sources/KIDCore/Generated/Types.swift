@@ -62,6 +62,13 @@ package protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /challenge/send-email`.
     /// - Remark: Generated from `#/paths//challenge/send-email/post(sendChallengeEmail)`.
     func sendChallengeEmail(_ input: Operations.SendChallengeEmail.Input) async throws -> Operations.SendChallengeEmail.Output
+    /// Gives a parental consent or session upgrade challenge a new code and link, for when its code has expired.
+    ///
+    /// An email already sent for the challenge keeps working. The challenge's own deadline does not move.
+    ///
+    /// - Remark: HTTP `POST /challenge/generate-otp`.
+    /// - Remark: Generated from `#/paths//challenge/generate-otp/post(generateChallengeOtp)`.
+    func generateChallengeOtp(_ input: Operations.GenerateChallengeOtp.Input) async throws -> Operations.GenerateChallengeOtp.Output
     /// This API is used to send a parent-invite challenge to an email address. Available only for players who don't require parental consent.
     ///
     /// - Remark: HTTP `POST /challenge/invite-parent`.
@@ -205,6 +212,21 @@ extension APIProtocol {
         body: Operations.SendChallengeEmail.Input.Body
     ) async throws -> Operations.SendChallengeEmail.Output {
         try await sendChallengeEmail(Operations.SendChallengeEmail.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Gives a parental consent or session upgrade challenge a new code and link, for when its code has expired.
+    ///
+    /// An email already sent for the challenge keeps working. The challenge's own deadline does not move.
+    ///
+    /// - Remark: HTTP `POST /challenge/generate-otp`.
+    /// - Remark: Generated from `#/paths//challenge/generate-otp/post(generateChallengeOtp)`.
+    package func generateChallengeOtp(
+        headers: Operations.GenerateChallengeOtp.Input.Headers = .init(),
+        body: Operations.GenerateChallengeOtp.Input.Body
+    ) async throws -> Operations.GenerateChallengeOtp.Output {
+        try await generateChallengeOtp(Operations.GenerateChallengeOtp.Input(
             headers: headers,
             body: body
         ))

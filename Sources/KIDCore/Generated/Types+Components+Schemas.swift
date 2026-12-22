@@ -289,21 +289,45 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Challenge/type`.
             package var _type: Swift.String?
+            /// The code a parent types at asktoplay.com to open this challenge on their own device. Present on a parental consent or session upgrade challenge.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Challenge/oneTimePassword`.
+            package var oneTimePassword: Swift.String?
+            /// When oneTimePassword and url stop working. Present with oneTimePassword.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Challenge/otpExpiresAt`.
+            package var otpExpiresAt: Foundation.Date?
+            /// The link a parent opens, or scans as a QR code, to open this challenge on their own device. Present with oneTimePassword. Show it unchanged.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Challenge/url`.
+            package var url: Swift.String?
             /// Creates a new `Challenge`.
             ///
             /// - Parameters:
             ///   - challengeId:
             ///   - _type: The challenge type.
+            ///   - oneTimePassword: The code a parent types at asktoplay.com to open this challenge on their own device. Present on a parental consent or session upgrade challenge.
+            ///   - otpExpiresAt: When oneTimePassword and url stop working. Present with oneTimePassword.
+            ///   - url: The link a parent opens, or scans as a QR code, to open this challenge on their own device. Present with oneTimePassword. Show it unchanged.
             package init(
                 challengeId: Swift.String,
-                _type: Swift.String? = nil
+                _type: Swift.String? = nil,
+                oneTimePassword: Swift.String? = nil,
+                otpExpiresAt: Foundation.Date? = nil,
+                url: Swift.String? = nil
             ) {
                 self.challengeId = challengeId
                 self._type = _type
+                self.oneTimePassword = oneTimePassword
+                self.otpExpiresAt = otpExpiresAt
+                self.url = url
             }
             package enum CodingKeys: String, CodingKey {
                 case challengeId
                 case _type = "type"
+                case oneTimePassword
+                case otpExpiresAt
+                case url
             }
         }
         /// - Remark: Generated from `#/components/schemas/ChallengeStatus`.
@@ -596,6 +620,56 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/SendEmailResponse`.
         package typealias SendEmailResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/GenerateChallengeOtpRequest`.
+        package struct GenerateChallengeOtpRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GenerateChallengeOtpRequest/challengeId`.
+            package var challengeId: Swift.String
+            /// Creates a new `GenerateChallengeOtpRequest`.
+            ///
+            /// - Parameters:
+            ///   - challengeId:
+            package init(challengeId: Swift.String) {
+                self.challengeId = challengeId
+            }
+            package enum CodingKeys: String, CodingKey {
+                case challengeId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GenerateChallengeOtpResponse`.
+        package struct GenerateChallengeOtpResponse: Codable, Hashable, Sendable {
+            /// The code a parent types at asktoplay.com to open this challenge on their own device.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GenerateChallengeOtpResponse/oneTimePassword`.
+            package var oneTimePassword: Swift.String
+            /// When oneTimePassword and url stop working.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GenerateChallengeOtpResponse/otpExpiresAt`.
+            package var otpExpiresAt: Foundation.Date
+            /// The link a parent opens, or scans as a QR code, to open this challenge on their own device. Show it unchanged.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GenerateChallengeOtpResponse/url`.
+            package var url: Swift.String
+            /// Creates a new `GenerateChallengeOtpResponse`.
+            ///
+            /// - Parameters:
+            ///   - oneTimePassword: The code a parent types at asktoplay.com to open this challenge on their own device.
+            ///   - otpExpiresAt: When oneTimePassword and url stop working.
+            ///   - url: The link a parent opens, or scans as a QR code, to open this challenge on their own device. Show it unchanged.
+            package init(
+                oneTimePassword: Swift.String,
+                otpExpiresAt: Foundation.Date,
+                url: Swift.String
+            ) {
+                self.oneTimePassword = oneTimePassword
+                self.otpExpiresAt = otpExpiresAt
+                self.url = url
+            }
+            package enum CodingKeys: String, CodingKey {
+                case oneTimePassword
+                case otpExpiresAt
+                case url
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/InviteParentRequest`.
         package struct InviteParentRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/InviteParentRequest/sessionId`.

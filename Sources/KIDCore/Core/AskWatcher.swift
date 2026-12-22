@@ -3,7 +3,7 @@ import Foundation
 private let minPollIntervalMs = 30000
 private let maxPollBackoffMs = 300_000
 
-/// A grownup ask that was emailed and is waiting on an answer; `fail` once it failed, expired, or passed with asked
+/// A grownup ask waiting on an answer, emailed or shown as a code; `fail` once it failed, expired, or passed with asked
 /// permissions still off.
 package struct PendingAsk: Equatable, Sendable {
     package enum Status: Sendable { case pending, fail }
@@ -11,6 +11,26 @@ package struct PendingAsk: Equatable, Sendable {
     package var challengeId: String
     package var permissions: [PermissionName]
     package var challengeKind: KIDChallengeKind?
+    package var parentCode: ParentCode?
+    /// False while the ask is shown only as a code, so an email can still be sent for it.
+    package var emailed: Bool = true
+    /// Why the last email for this ask failed, while it still waits; nil once one is sent or none failed.
+    package var sendError: KIDError?
+
+    package static func == (lhs: PendingAsk, rhs: PendingAsk) -> Bool {
+        lhs.status == rhs.status && lhs.challengeId == rhs.challengeId && lhs.permissions == rhs.permissions
+            && lhs.challengeKind == rhs.challengeKind && lhs.parentCode == rhs.parentCode && lhs.emailed == rhs.emailed
+            && sameError(lhs.sendError, rhs.sendError)
+    }
+}
+
+/// Whether two optional errors say the same thing; KIDError has no equality of its own.
+package func sameError(_ lhs: KIDError?, _ rhs: KIDError?) -> Bool {
+    switch (lhs, rhs) {
+    case (nil, nil): return true
+    case let (l?, r?): return l.status == r.status && l.code == r.code && l.message == r.message
+    default: return false
+    }
 }
 
 /// The kind of a settings challenge, from its server type; nil while the type is unknown.
@@ -54,6 +74,8 @@ package final class AskWatcher {
     private var listeners: [UUID: () -> Void] = [:]
     private var streams: [String: (challengeId: String, watch: ChallengeWatch)] = [:]
     private var fallbackDelays: [String: Int] = [:]
+    private var generations: [String: Int] = [:]
+    private let refreshes = ParentCodeRefreshes()
 
     package init(
         client: any KIDClient,
@@ -95,15 +117,67 @@ package final class AskWatcher {
     /// poll interval by default).
     package func watch(
         _ sessionId: String, challengeId: String, permissions: [PermissionName], delay: Int? = nil,
-        challengeKind: KIDChallengeKind? = nil
+        challengeKind: KIDChallengeKind? = nil, parentCode: ParentCode? = nil, emailed: Bool = true
     ) {
         asks[sessionId] = PendingAsk(
-            status: .pending, challengeId: challengeId, permissions: permissions, challengeKind: challengeKind)
+            status: .pending, challengeId: challengeId, permissions: permissions, challengeKind: challengeKind,
+            parentCode: parentCode, emailed: emailed)
         polling[sessionId, default: Polling(backoff: interval)].backoff = interval
         polling[sessionId]?.granted = false
         stopTimer(sessionId)
         emit()
         watchAsk(sessionId, delay ?? interval)
+    }
+
+    /// Records that the session's ask was emailed, if it is still `challengeId` and pending; returns whether it was.
+    @discardableResult
+    package func markEmailed(_ sessionId: String, challengeId: String) -> Bool {
+        guard let ask = asks[sessionId], ask.challengeId == challengeId, ask.status == .pending else { return false }
+        asks[sessionId]?.emailed = true
+        asks[sessionId]?.sendError = nil
+        emit()
+        return true
+    }
+
+    /// Starts a new ask on the session and returns its generation: from then on, only the newest one owns the
+    /// session's ask, and an older call may return its result but changes nothing.
+    package func begin(_ sessionId: String) -> Int {
+        let generation = generations[sessionId, default: 0] + 1
+        generations[sessionId] = generation
+        emit()
+        return generation
+    }
+
+    /// Whether `generation` is still the session's newest ask.
+    package func owns(_ sessionId: String, _ generation: Int) -> Bool {
+        generations[sessionId] == generation
+    }
+
+    /// Gets a new parent code for the session's ask, if it is still `challengeId`. One request runs per challenge: a
+    /// second call while it runs gets the same result, so an older response can never replace a newer code.
+    package func refreshParentCode(_ sessionId: String, challengeId: String) async -> KIDResult {
+        await refreshes.run(challengeId) { await requestParentCode(sessionId, challengeId) }
+    }
+
+    private func requestParentCode(_ sessionId: String, _ challengeId: String) async -> KIDResult {
+        let res = await client.challengeGenerateOtp(challengeId)
+        guard let otp = res.otp else {
+            let error = res.error ?? toKIDError(nil)
+            log(.error, "could not get a new parent code \(error)")
+            return KIDResult(ok: false, error: error)
+        }
+        if let parentCode = ParentCode(otp), asks[sessionId]?.challengeId == challengeId {
+            asks[sessionId]?.parentCode = parentCode
+            emit()
+        }
+        return KIDResult(ok: true)
+    }
+
+    /// Records why an email for the session's ask failed, or nil once one is sent, if it is still `challengeId`.
+    package func setSendError(_ sessionId: String, challengeId: String, _ error: KIDError?) {
+        guard asks[sessionId]?.challengeId == challengeId else { return }
+        asks[sessionId]?.sendError = error
+        emit()
     }
 
     package func clear(_ sessionId: String) {
@@ -199,9 +273,19 @@ package final class AskWatcher {
     private func reread(_ sessionId: String) async -> SessionReread? {
         if let attached = rereads[sessionId] { return await attached.reread() }
         do {
-            guard let session = try await client.sessionGet(sessionId, etag: nil).session else { return .gone }
-            sessions?.publish(session)
-            return .read(session)
+            // In the store's order: a response older than one already committed is dropped, then read once more,
+            // since the dropped one may hold the grant the newer read missed. A read dropped both times answers with
+            // the committed session, which a request sent after it brought in; never with the dropped read.
+            for _ in 0..<2 {
+                let ticket = sessions?.order.take(sessionId) ?? 0
+                guard let session = try await client.sessionGet(sessionId, etag: nil).session else { return .gone }
+                guard let sessions else { return .read(session) }
+                if sessions.order.admit(sessionId, ticket) {
+                    sessions.publish(session)
+                    return .read(session)
+                }
+            }
+            return sessions?.current(sessionId).map(SessionReread.read)
         } catch {
             log(.error, "could not load the session \(error)")
             return nil

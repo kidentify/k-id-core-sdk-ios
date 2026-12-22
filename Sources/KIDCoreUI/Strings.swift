@@ -16,6 +16,7 @@ public struct KIDStrings: Equatable, Sendable {
         public var submit: String
     }
 
+    /// The parent-code keys apply to `askAnAdult` only; `verifyAge` leaves them empty.
     public struct AskAnAdult: Equatable, Sendable, Decodable {
         public var title: String
         public var description: String
@@ -24,6 +25,43 @@ public struct KIDStrings: Equatable, Sendable {
         public var submitting: String
         public var error: String
         public var invalidEmail: String
+        public var codeTitle: String
+        public var codeDescription: String
+        /// `{website}` is where the grownup types the code.
+        public var codeWebsite: String
+        public var codeLabel: String
+        public var qrCodeScreenReaderLabel: String
+        public var codeExpiredDescription: String
+        public var refreshCode: String
+        public var refreshingCode: String
+        public var refreshCodeError: String
+        public var or: String
+
+        private enum CodingKeys: String, CodingKey {
+            case title, description, emailPlaceholder, submit, submitting, error, invalidEmail
+            case codeTitle, codeDescription, codeWebsite, codeLabel, qrCodeScreenReaderLabel, codeExpiredDescription, refreshCode, refreshingCode, refreshCodeError, or
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            description = try c.decode(String.self, forKey: .description)
+            emailPlaceholder = try c.decode(String.self, forKey: .emailPlaceholder)
+            submit = try c.decode(String.self, forKey: .submit)
+            submitting = try c.decode(String.self, forKey: .submitting)
+            error = try c.decode(String.self, forKey: .error)
+            invalidEmail = try c.decode(String.self, forKey: .invalidEmail)
+            codeTitle = try c.decodeIfPresent(String.self, forKey: .codeTitle) ?? ""
+            codeDescription = try c.decodeIfPresent(String.self, forKey: .codeDescription) ?? ""
+            codeWebsite = try c.decodeIfPresent(String.self, forKey: .codeWebsite) ?? ""
+            codeLabel = try c.decodeIfPresent(String.self, forKey: .codeLabel) ?? ""
+            qrCodeScreenReaderLabel = try c.decodeIfPresent(String.self, forKey: .qrCodeScreenReaderLabel) ?? ""
+            codeExpiredDescription = try c.decodeIfPresent(String.self, forKey: .codeExpiredDescription) ?? ""
+            refreshCode = try c.decodeIfPresent(String.self, forKey: .refreshCode) ?? ""
+            refreshingCode = try c.decodeIfPresent(String.self, forKey: .refreshingCode) ?? ""
+            refreshCodeError = try c.decodeIfPresent(String.self, forKey: .refreshCodeError) ?? ""
+            or = try c.decodeIfPresent(String.self, forKey: .or) ?? ""
+        }
     }
 
     public typealias VerifyAge = AskAnAdult
@@ -104,6 +142,16 @@ public struct KIDLocalization: Equatable, Sendable {
         public var submitting: String?
         public var error: String?
         public var invalidEmail: String?
+        public var codeTitle: String?
+        public var codeDescription: String?
+        public var codeWebsite: String?
+        public var codeLabel: String?
+        public var qrCodeScreenReaderLabel: String?
+        public var codeExpiredDescription: String?
+        public var refreshCode: String?
+        public var refreshingCode: String?
+        public var refreshCodeError: String?
+        public var or: String?
 
         public init(
             title: String? = nil,
@@ -112,8 +160,28 @@ public struct KIDLocalization: Equatable, Sendable {
             submit: String? = nil,
             submitting: String? = nil,
             error: String? = nil,
-            invalidEmail: String? = nil
+            invalidEmail: String? = nil,
+            codeTitle: String? = nil,
+            codeDescription: String? = nil,
+            codeWebsite: String? = nil,
+            codeLabel: String? = nil,
+            qrCodeScreenReaderLabel: String? = nil,
+            codeExpiredDescription: String? = nil,
+            refreshCode: String? = nil,
+            refreshingCode: String? = nil,
+            refreshCodeError: String? = nil,
+            or: String? = nil
         ) {
+            self.codeTitle = codeTitle
+            self.codeDescription = codeDescription
+            self.codeWebsite = codeWebsite
+            self.codeLabel = codeLabel
+            self.qrCodeScreenReaderLabel = qrCodeScreenReaderLabel
+            self.codeExpiredDescription = codeExpiredDescription
+            self.refreshCode = refreshCode
+            self.refreshingCode = refreshingCode
+            self.refreshCodeError = refreshCodeError
+            self.or = or
             self.title = title
             self.description = description
             self.emailPlaceholder = emailPlaceholder
@@ -221,6 +289,16 @@ private func mergeEmailStrings(_ s: inout KIDStrings.AskAnAdult, _ o: KIDLocaliz
     s.submitting = o.submitting ?? s.submitting
     s.error = o.error ?? s.error
     s.invalidEmail = o.invalidEmail ?? s.invalidEmail
+    s.codeTitle = o.codeTitle ?? s.codeTitle
+    s.codeDescription = o.codeDescription ?? s.codeDescription
+    s.codeWebsite = o.codeWebsite ?? s.codeWebsite
+    s.codeLabel = o.codeLabel ?? s.codeLabel
+    s.qrCodeScreenReaderLabel = o.qrCodeScreenReaderLabel ?? s.qrCodeScreenReaderLabel
+    s.codeExpiredDescription = o.codeExpiredDescription ?? s.codeExpiredDescription
+    s.refreshCode = o.refreshCode ?? s.refreshCode
+    s.refreshingCode = o.refreshingCode ?? s.refreshingCode
+    s.refreshCodeError = o.refreshCodeError ?? s.refreshCodeError
+    s.or = o.or ?? s.or
 }
 
 func mergeStrings(_ overrides: KIDLocalization?) -> KIDStrings {

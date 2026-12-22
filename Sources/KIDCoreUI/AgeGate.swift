@@ -63,8 +63,13 @@ public struct KIDAgeGate: View {
             KIDCollectAge()
             KIDAskAnAdult()
             KIDVerifyAge()
-        } else if let slot = slots.last(where: { $0.slotStatus == flow.state.status }) {
-            slot.slotView
+        } else {
+            if flow.state.status == .pending {
+                KIDAskAnAdult()
+            }
+            if let slot = slots.last(where: { $0.slotStatus == flow.state.status }) {
+                slot.slotView
+            }
         }
     }
 }

@@ -20,10 +20,20 @@ func verifyAgeStep(after res: KIDResult, sentEmail: Bool) -> (step: VerifyAgeSte
     return (.verify, code)
 }
 
-func grownupAskReset(after res: KIDResult, asked names: [PermissionName], in permissions: [Permission]) -> (
-    staged: [PermissionName], failed: KIDErrorCode?
-) {
-    res.ok ? ([], nil) : (stillOff(names, in: permissions), res.error?.code ?? .unavailable)
+/// Whether the grownup ask button takes a press: never while an ask from it is still sending, and while a request
+/// waits, only to retry its failed email.
+func grownupAskEnabled(inFlight: Bool, retryEmail: Bool, asking: Bool, emailInvalid: Bool) -> Bool {
+    !asking && (!inFlight || retryEmail) && !emailInvalid
+}
+
+/// Whether the ask on screen is a grownup ask rather than a Verify age row's own age check: by its kind, or before
+/// the kind is known, by its permissions, which a grownup ask only has guardian-managed.
+func isGrownupAsk(_ challenge: SettingsChallengeState, permissions: [Permission]) -> Bool {
+    if let kind = challenge.challengeKind { return kind == .parentalConsent }
+    return !challenge.permissions.isEmpty
+        && challenge.permissions.allSatisfy { name in
+            permissions.contains { $0.permissionName == name && $0.managedBy == .guardian }
+        }
 }
 
 func ageCheckFailed(_ challenge: SettingsChallengeState, for name: PermissionName) -> Bool {
@@ -39,17 +49,21 @@ func stillOff(_ names: [PermissionName], in permissions: [Permission]) -> [Permi
     return names.filter { !enabled.contains($0) }
 }
 
-func grownupFailure(
-    _ challenge: SettingsChallengeState, failedAsk: [PermissionName], permissions: [Permission]
-) -> GrownupFailure? {
-    if !stillOff(failedAsk, in: permissions).isEmpty { return .ownAsk }
-    let grownup = challenge.challengeKind == .parentalConsent || (challenge.challengeKind == nil && challenge.status == .fail)
-    guard grownup, !stillOff(challenge.permissions, in: permissions).isEmpty else { return nil }
-    switch challenge.status {
-    case .fail: return .declined
-    case .error: return .ownAsk
-    default: return nil
-    }
+/// A failed ask's permissions, staged again so a retry sends the same list: a grownup ask whose own request failed, or
+/// one the challenge settled as fail. A resumed ask that failed before its kind was known is not staged.
+func restagesFailedAsk(_ challenge: SettingsChallengeState, permissions: [Permission]) -> Bool {
+    (challenge.status == .error && isGrownupAsk(challenge, permissions: permissions))
+        || (challenge.status == .fail && challenge.challengeKind == .parentalConsent)
+}
+
+/// The grownup form's failure while any permission it asked for is still off: a settled ask, or the controller's
+/// `askError` for a send that failed. A failed ask whose kind is still unknown is shown as the grownup's.
+func grownupFailure(_ challenge: SettingsChallengeState, askError: Bool, permissions: [Permission]) -> GrownupFailure? {
+    let grownup =
+        isGrownupAsk(challenge, permissions: permissions) || (challenge.challengeKind == nil && challenge.status == .fail)
+    let failed = challenge.status == .error || challenge.status == .fail || askError
+    guard grownup, failed, !stillOff(challenge.permissions, in: permissions).isEmpty else { return nil }
+    return challenge.status == .fail ? .declined : .ownAsk
 }
 
 extension View {
@@ -204,32 +218,28 @@ public struct KIDPermissionSettings: View {
     @EnvironmentObject private var settings: SettingsController
     @State private var staged: [PermissionName] = []
     @State private var approverEmail = ""
-    @State private var failedCode: KIDErrorCode?
-    // The ask this form sent itself, so a Verify age row's request never shows here.
+    @State private var codeEmail = ""
+    // The ask this form is sending, so its button shows it and takes no second press.
     @State private var asking = false
-    @State private var failedAsk: [PermissionName] = []
 
     public init() {}
 
+    // Seed the editable set from a failed batch so a retry edits and submits the same list, never a subset.
     private func reseed(_ challenge: SettingsChallengeState, _ permissions: [Permission]) {
-        let failed = challenge.status == .error || challenge.status == .fail
-        if !failed { failedAsk = [] }
-        if failed && challenge.challengeKind == .parentalConsent && staged.isEmpty {
+        if restagesFailedAsk(challenge, permissions: permissions) && staged.isEmpty {
             staged = stillOff(challenge.permissions, in: permissions)
         }
     }
 
-    private func ask(hasApproverEmail: Bool) async {
-        guard !staged.isEmpty else { return }
-        let names = staged
+    // The ask's failure, like the rest of it, is the controller's (`askError`): a result that returns late never lands
+    // here.
+    private func ask(hasApproverEmail: Bool, retryEmail: Bool) async {
+        let names = retryEmail ? settings.state.challenge.permissions : staged
+        guard !names.isEmpty, !asking else { return }
         staged = []
         asking = true
-        let res = await settings.upgrade(names, approverEmail: hasApproverEmail ? nil : approverEmail)
+        await settings.upgrade(names, approverEmail: hasApproverEmail || approverEmail.isEmpty ? nil : approverEmail)
         asking = false
-        let reset = grownupAskReset(after: res, asked: names, in: settings.permissionSettings.permissions)
-        if !reset.staged.isEmpty { staged = reset.staged }
-        failedCode = reset.failed
-        failedAsk = reset.staged
     }
 
     public var body: some View {
@@ -240,7 +250,10 @@ public struct KIDPermissionSettings: View {
         let inFlight = s.challenge.status == .sending || s.challenge.status == .pending
         let needsEmail = !s.hasApproverEmail && !inFlight
         let waiting = s.challenge.status == .pending && s.challenge.challengeKind != .ageAssurance
-        let failure = grownupFailure(s.challenge, failedAsk: failedAsk, permissions: s.permissions)
+        // A request whose email to the linked grownup failed keeps its code; the button retries that email.
+        let retryEmail = waiting && s.challenge.parentCode != nil && s.hasApproverEmail && !settings.state.askEmailed
+        let askError = settings.state.askError
+        let failure = grownupFailure(s.challenge, askError: askError != nil, permissions: s.permissions)
         Group {
             if s.error != nil && !s.isLoaded {
                 Text(t.error).kidElement(a, .danger).announced(t.error)
@@ -270,16 +283,37 @@ public struct KIDPermissionSettings: View {
                                 emailField(strings.askAnAdult.emailPlaceholder).kidElement(a, .input)
                             }
                             Button {
-                                Task { await ask(hasApproverEmail: s.hasApproverEmail) }
+                                Task { await ask(hasApproverEmail: s.hasApproverEmail, retryEmail: retryEmail) }
                             } label: {
-                                Text(asking ? t.asking : waiting ? t.waiting : t.askGrownup)
+                                Text(asking ? t.asking : waiting && !retryEmail ? t.waiting : t.askGrownup)
                                 .frame(maxWidth: .infinity)
                                 .kidElement(a, .button)
                             }
                             .buttonStyle(.plain)
-                            .disabled(inFlight || (needsEmail && !isValidEmail(approverEmail)))
+                            .disabled(
+                                !grownupAskEnabled(
+                                    inFlight: inFlight, retryEmail: retryEmail, asking: asking,
+                                    emailInvalid: needsEmail && !approverEmail.isEmpty && !isValidEmail(approverEmail)))
                         }
                         .kidElement(a, .askForm)
+                    }
+                    if waiting, let parentCode = s.challenge.parentCode {
+                        // Keyed by request, so a card's or form's own result never lands on a newer request's view.
+                        ParentCodeCard(parentCode: parentCode, refresh: { await settings.refreshParentCode() })
+                            .id(s.challenge.challengeId)
+                        // Once the ask is emailed, from here or anywhere else, the form gives way to the waiting
+                        // button alone.
+                        if !s.hasApproverEmail, !settings.state.askEmailed {
+                            OrDivider()
+                            ChallengeEmailForm(
+                                strings: \.askAnAdult,
+                                element: .askAnAdult,
+                                setEmail: { codeEmail = $0 },
+                                send: { await settings.upgrade(s.challenge.permissions, approverEmail: codeEmail) },
+                                onSent: nil
+                            )
+                            .id(s.challenge.challengeId)
+                        }
                     }
                     if failure == .declined {
                         Text(t.grownupDeclined).kidElement(a, .danger).announced(t.grownupDeclined)
@@ -287,7 +321,7 @@ public struct KIDPermissionSettings: View {
                         let message =
                             s.hasApproverEmail
                             ? t.error
-                            : failedCode == .invalidRequest ? strings.askAnAdult.invalidEmail : strings.askAnAdult.error
+                            : askError?.code == .invalidRequest ? strings.askAnAdult.invalidEmail : strings.askAnAdult.error
                         Text(message).kidElement(a, .danger).announced(message)
                     }
                 }
@@ -295,10 +329,7 @@ public struct KIDPermissionSettings: View {
         }
         .onAppear { reseed(s.challenge, s.permissions) }
         .onChange(of: s.challenge) { reseed($0, s.permissions) }
-        .onChange(of: s.permissions) {
-            staged = stillOff(staged, in: $0)
-            if stillOff(failedAsk, in: $0).isEmpty { failedAsk = [] }
-        }
+        .onChange(of: s.permissions) { staged = stillOff(staged, in: $0) }
     }
 }
 
